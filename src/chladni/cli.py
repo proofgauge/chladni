@@ -57,6 +57,11 @@ def build_parser() -> argparse.ArgumentParser:
     preview.add_argument("--cell-width", type=int, default=960)
     preview.add_argument("--cell-height", type=int, default=540)
 
+    studio = sub.add_parser("studio", help="open the local MV studio web UI")
+    studio.add_argument("--host", default="127.0.0.1")
+    studio.add_argument("--port", type=int, default=8767)
+    studio.add_argument("--no-open", action="store_true", help="do not launch a browser")
+
     return parser
 
 
@@ -92,6 +97,8 @@ def main(argv: list[str] | None = None) -> int:
             return _cmd_render(args)
         if args.command == "preview":
             return _cmd_preview(args)
+        if args.command == "studio":
+            return _cmd_studio(args)
         parser.error(f"unknown command {args.command}")
         return 2
     except (FileNotFoundError, ValueError, RuntimeError) as exc:
@@ -163,6 +170,13 @@ def _cmd_preview(args: argparse.Namespace) -> int:
         params=params,
     )
     print(f"wrote {out}")
+    return 0
+
+
+def _cmd_studio(args: argparse.Namespace) -> int:
+    from chladni.studio.server import serve_studio
+
+    serve_studio(host=args.host, port=args.port, open_browser=not args.no_open)
     return 0
 
 

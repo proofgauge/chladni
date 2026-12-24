@@ -5,11 +5,18 @@ import pytest
 
 from chladni.lyrics import parse_lrc
 from chladni.render.chladni_plate import chladni_field
-from chladni.render.pipeline import MODES, make_renderer, render_frame_sequence, render_still
+from chladni.render.pipeline import (
+    RENDER_MODES,
+    make_renderer,
+    render_frame_sequence,
+    render_still,
+)
 from chladni.themes import THEME_NAMES, get_theme
 
+VISUAL_MODES = tuple(m for m in RENDER_MODES if m != "auto")
 
-@pytest.mark.parametrize("mode", MODES)
+
+@pytest.mark.parametrize("mode", VISUAL_MODES)
 def test_each_mode_renders_rgb(analysis, mode):
     theme = get_theme("gold")
     renderer = make_renderer(

@@ -1,8 +1,12 @@
 # chladni
 
-CPU-only, physics-driven, audio-reactive music video generator. **v2 Pinnacle Edition**
-adds an auto-director, lyric overlays on every mode, cover-art / logo compositing,
-transparent export, and full parameter control.
+![chladni audio-reactive demo](docs/demo.gif)
+
+![chladni proof sheet](docs/proof-sheet.png)
+
+CPU-only, physics-driven, audio-reactive music video generator. **v2.1.0 Studio UI**
+adds a local web studio, three new visual modes, and the v2 director / lyric /
+composite workflow.
 
 `chladni` decodes WAV / MP3 / FLAC / OGG with FFmpeg, extracts frame-accurate
 RMS, FFT bands, spectral centroid, and onset/beat impulses, then renders visual
@@ -22,7 +26,20 @@ pip install -e .
 chladni demo-audio --out demo.wav --duration 6
 chladni render --audio demo.wav --mode chladni-plate --out out.mp4 --theme gold
 chladni preview --audio demo.wav --out sheet.png --theme cyber
+chladni studio --host 127.0.0.1 --port 8767
 ```
+
+## Studio UI
+
+```bash
+chladni studio [--host 127.0.0.1] [--port 8767] [--no-open]
+```
+
+Opens a dark-mode local SPA. Sliders and selectors cover mode (`auto`,
+`chladni-plate`, `lissajous`, `radial-spectrum`, `synthwave-grid`,
+`kinetic-type`), palette, bass/mid/high gain, beat sensitivity, particles,
+shake, and bloom. The page posts to `/api/preview` for a live PNG frame and
+keeps a one-click **Copy CLI Command** box in sync with the current controls.
 
 ## v2 workflow examples
 
@@ -35,7 +52,7 @@ chladni render --audio demo.wav --mode auto --out auto.mp4 --theme gold --title 
 Timed lyrics on any visual mode (`.lrc` or `.srt`):
 
 ```bash
-chladni render --audio track.wav --mode waveform-terrain --lyrics track.lrc \
+chladni render --audio track.wav --mode synthwave-grid --lyrics track.lrc \
   --out lyrics.mp4 --title "Night Plate" --artist "Ensemble"
 ```
 
@@ -68,6 +85,10 @@ chladni render --audio demo.wav --mode kinetic-type --transparent --out overlay_
 
 Writes a procedural electronic demo track (kick, snare, hats, bass, lead, pad).
 
+### `chladni studio`
+
+Serves the interactive MV studio on localhost. `--no-open` skips the browser.
+
 ### `chladni render`
 
 ```bash
@@ -87,8 +108,11 @@ Modes:
 | --- | --- |
 | `auto` | Auto-director: switch and crossfade modes at phrases / drops |
 | `chladni-plate` | 2D Chladni standing-wave plate; sand settles on nodal lines |
-| `waveform-terrain` | Perspective FFT terrain scrolling toward the camera |
+| `lissajous` | XY / parametric Lissajous scope with phosphor trails |
+| `radial-spectrum` | Circular spectrum mandala with peak caps |
+| `synthwave-grid` | Perspective synthwave grid, sun, and spectrum ridge |
 | `kinetic-type` | Beat-synced title / lyric cards with particle dust |
+| `waveform-terrain` | Perspective FFT terrain scrolling toward the camera |
 | `crt-vhs` | Phosphor CRT scope with scanlines, chroma split, and tracking |
 
 `--lyrics` draws beat-reactive synced lines on every mode. `--crt` applies the
@@ -117,7 +141,7 @@ Config keys accept either `bass-gain` or `bass_gain`. CLI flags override the fil
 
 ### `chladni preview`
 
-Renders a 2×2 proof sheet of all four modes at the peak beat.
+Renders a 2×2 proof sheet of the classic four modes at the peak beat.
 
 ## Lyrics
 

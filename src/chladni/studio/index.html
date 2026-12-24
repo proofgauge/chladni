@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>chladni studio</title>
+  <style>
+    :root {
+      --bg: #09090d;
+      --panel: #12121a;
+      --line: #2a2a38;
+      --text: #f3efe6;
+      --muted: #9a9386;
+      --gold: #e8b84a;
+      --accent: #ff4fd8;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: "Inter", "Segoe UI", sans-serif;
+      background: radial-gradient(1200px 600px at 20% -10%, #1a1420, var(--bg));
+      color: var(--text);
+    }
+    header {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      padding: 22px 28px 8px;
+    }
+    h1 { margin: 0; font-size: 28px; letter-spacing: 0.18em; }
+    header p { margin: 0; color: var(--muted); }
+    main {
+      display: grid;
+      grid-template-columns: 320px 1fr;
+      gap: 20px;
+      padding: 16px 28px 28px;
+    }
+    .panel {
+      background: color-mix(in srgb, var(--panel) 92%, black);
+      border: 1px solid var(--line);
+      border-radius: 16px;
+      padding: 16px;
+    }
+    label { display: block; font-size: 12px; color: var(--muted); margin: 12px 0 6px; }
+    select, input[type="text"] {
+      width: 100%;
+      background: #0c0c12;
+      color: var(--text);
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      padding: 8px 10px;
+    }
+    input[type="range"] { width: 100%; accent-color: var(--gold); }
+    .row { display: flex; justify-content: space-between; color: var(--muted); font-size: 12px; }
+    .preview-wrap {
+      min-height: 420px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    img#preview {
+      width: 100%;
+      aspect-ratio: 16 / 9;
+      object-fit: contain;
+      background: #050508;
+      border-radius: 12px;
+      border: 1px solid var(--line);
+    }
+    textarea {
+      width: 100%;
+      min-height: 92px;
+      background: #0c0c12;
+      color: #d8f3c8;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      padding: 10px;
+      font-family: ui-monospace, monospace;
+      font-size: 12px;
+    }
+    button {
+      background: var(--gold);
+      color: #1a1206;
+      border: 0;
+      border-radius: 8px;
+      padding: 9px 14px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .status { color: var(--muted); font-size: 12px; min-height: 16px; }
+    @media (max-width: 900px) {
+      main { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>CHLADNI</h1>
+    <p>Studio 2.1 · local MV preview</p>
+  </header>
+  <main>
+    <section class="panel">
+      <label for="mode">Mode</label>
+      <select id="mode">
+        <option value="auto">auto</option>
+        <option value="chladni-plate" selected>chladni-plate</option>
+        <option value="lissajous">lissajous</option>
+        <option value="radial-spectrum">radial-spectrum</option>
+        <option value="synthwave-grid">synthwave-grid</option>
+        <option value="kinetic-type">kinetic-type</option>
+      </select>
+      <label for="theme">Theme</label>
+      <select id="theme">
+        <option value="gold" selected>gold</option>
+        <option value="cyber">cyber</option>
+        <option value="obsidian">obsidian</option>
+        <option value="phosphor">phosphor</option>
+      </select>
+      <label for="palette">Palette (#bg,#primary,#accent)</label>
+      <input id="palette" type="text" placeholder="#12081c,#ff4fd8,#3cf0ff" />
+      <label for="bass">Bass gain</label>
+      <div class="row"><span>0.00</span><span id="bassv">1.00</span><span>2.50</span></div>
+      <input id="bass" type="range" min="0" max="2.5" step="0.05" value="1" />
+      <label for="mid">Mid gain</label>
+      <div class="row"><span>0.00</span><span id="midv">1.00</span><span>2.50</span></div>
+      <input id="mid" type="range" min="0" max="2.5" step="0.05" value="1" />
+      <label for="high">High gain</label>
+      <div class="row"><span>0.00</span><span id="highv">1.00</span><span>2.50</span></div>
+      <input id="high" type="range" min="0" max="2.5" step="0.05" value="1" />
+      <label for="beat">Beat sensitivity</label>
+      <div class="row"><span>0.00</span><span id="beatv">1.00</span><span>2.50</span></div>
+      <input id="beat" type="range" min="0" max="2.5" step="0.05" value="1" />
+      <label for="particles">Particles</label>
+      <div class="row"><span>0.20</span><span id="particlesv">1.00</span><span>2.50</span></div>
+      <input id="particles" type="range" min="0.2" max="2.5" step="0.05" value="1" />
+      <label for="shake">Shake</label>
+      <div class="row"><span>0.00</span><span id="shakev">0.00</span><span>2.00</span></div>
+      <input id="shake" type="range" min="0" max="2" step="0.05" value="0" />
+      <label for="bloom">Bloom</label>
+      <div class="row"><span>0.20</span><span id="bloomv">1.00</span><span>2.20</span></div>
+      <input id="bloom" type="range" min="0.2" max="2.2" step="0.05" value="1" />
+    </section>
+    <section class="panel preview-wrap">
+      <img id="preview" alt="Live preview frame" />
+      <div class="status" id="status">Rendering preview…</div>
+      <label for="cli">CLI command</label>
+      <textarea id="cli" readonly></textarea>
+      <div><button id="copy" type="button">Copy CLI Command</button></div>
+    </section>
+  </main>
+  <script>
+    const ids = ["mode","theme","palette","bass","mid","high","beat","particles","shake","bloom"];
+    const preview = document.getElementById("preview");
+    const statusEl = document.getElementById("status");
+    const cliEl = document.getElementById("cli");
+    let timer = null;
+
+    function val(id) { return document.getElementById(id).value; }
+    function num(id) { return Number(val(id)); }
+    function payload() {
+      return {
+        mode: val("mode"),
+        theme: val("theme"),
+        palette: val("palette").trim(),
+        bass_gain: num("bass"),
+        mid_gain: num("mid"),
+        high_gain: num("high"),
+        beat_sensitivity: num("beat"),
+        particles: num("particles"),
+        shake: num("shake"),
+        bloom: num("bloom"),
+        title: "CHLADNI",
+        artist: "STUDIO"
+      };
+    }
+    function refreshLabels() {
+      document.getElementById("bassv").textContent = num("bass").toFixed(2);
+      document.getElementById("midv").textContent = num("mid").toFixed(2);
+      document.getElementById("highv").textContent = num("high").toFixed(2);
+      document.getElementById("beatv").textContent = num("beat").toFixed(2);
+      document.getElementById("particlesv").textContent = num("particles").toFixed(2);
+      document.getElementById("shakev").textContent = num("shake").toFixed(2);
+      document.getElementById("bloomv").textContent = num("bloom").toFixed(2);
+    }
+    let copiedUntil = 0;
+    function cliCommand() {
+      const p = payload();
+      const parts = [
+        "chladni render --audio demo.wav --mode " + p.mode + " --out out.mp4",
+        "--theme " + p.theme
+      ];
+      if (p.palette) parts.push('--palette "' + p.palette + '"');
+      parts.push("--bass-gain " + p.bass_gain.toFixed(2));
+      parts.push("--mid-gain " + p.mid_gain.toFixed(2));
+      parts.push("--high-gain " + p.high_gain.toFixed(2));
+      parts.push("--beat-sensitivity " + p.beat_sensitivity.toFixed(2));
+      parts.push("--particles " + p.particles.toFixed(2));
+      parts.push("--shake " + p.shake.toFixed(2));
+      parts.push("--bloom " + p.bloom.toFixed(2));
+      return parts.join(" ");
+    }
+    async function renderPreview() {
+      refreshLabels();
+      cliEl.value = cliCommand();
+      statusEl.textContent = "Rendering preview…";
+      try {
+        const res = await fetch("/api/preview", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload())
+        });
+        if (!res.ok) {
+          const err = await res.json().catch(() => ({ error: res.statusText }));
+          throw new Error(err.error || "preview failed");
+        }
+        const blob = await res.blob();
+        preview.src = URL.createObjectURL(blob);
+        if (Date.now() > copiedUntil) {
+          statusEl.textContent = "Preview updated · " + payload().mode;
+        }
+      } catch (err) {
+        statusEl.textContent = String(err.message || err);
+      }
+    }
+    function schedule() {
+      refreshLabels();
+      cliEl.value = cliCommand();
+      clearTimeout(timer);
+      timer = setTimeout(renderPreview, 180);
+    }
+    ids.forEach((id) => document.getElementById(id).addEventListener("input", schedule));
+    document.getElementById("copy").addEventListener("click", async () => {
+      await navigator.clipboard.writeText(cliEl.value);
+      copiedUntil = Date.now() + 1600;
+      statusEl.textContent = "CLI command copied";
+    });
+    renderPreview();
+  </script>
+</body>
+</html>

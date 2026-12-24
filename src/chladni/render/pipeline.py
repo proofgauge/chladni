@@ -25,11 +25,27 @@ from chladni.params import RenderParams, apply_feature_gains
 from chladni.render.chladni_plate import ChladniPlateRenderer
 from chladni.render.crt_vhs import CrtVhsRenderer
 from chladni.render.kinetic_type import KineticTypeRenderer
+from chladni.render.lissajous import LissajousRenderer
+from chladni.render.radial_spectrum import RadialSpectrumRenderer
+from chladni.render.synthwave_grid import SynthwaveGridRenderer
 from chladni.render.waveform_terrain import WaveformTerrainRenderer
 from chladni.themes import Theme, resolve_theme
 
 MODES = ("chladni-plate", "waveform-terrain", "kinetic-type", "crt-vhs")
-RENDER_MODES = MODES + ("auto",)
+STUDIO_MODES = (
+    "auto",
+    "chladni-plate",
+    "lissajous",
+    "radial-spectrum",
+    "synthwave-grid",
+    "kinetic-type",
+)
+RENDER_MODES = MODES + (
+    "lissajous",
+    "radial-spectrum",
+    "synthwave-grid",
+    "auto",
+)
 
 
 def make_renderer(
@@ -76,6 +92,12 @@ def make_renderer(
             crt_amount=max(crt, 0.7),
             seed=seed,
         )
+    if key == "lissajous":
+        return LissajousRenderer(width, height, theme, seed=seed)
+    if key == "radial-spectrum":
+        return RadialSpectrumRenderer(width, height, theme, seed=seed)
+    if key == "synthwave-grid":
+        return SynthwaveGridRenderer(width, height, theme, seed=seed)
     known = ", ".join(RENDER_MODES)
     raise ValueError(f"unknown mode {mode!r}; expected one of: {known}")
 
@@ -191,10 +213,21 @@ def render_still(
     seed = int(kwargs.get("seed", 11))
     particle_count = kwargs.get("particle_count")
     target = min(frame_index, analysis.n_frames - 1)
+    # Warm a short window so studio previews stay interactive.
+    start = max(0, target - 24)
     last = None
+    # Slice analysis by rendering a contiguous prefix through the target frame.
+    # Frames before ``start`` are skipped by advancing renderer state only when
+    # the sequence reaches them; for stills we render from ``start``.
+    sliced = analysis
+    if start > 0:
+        sliced = _slice_analysis(analysis, start, target + 1)
+        local_target = target - start
+    else:
+        local_target = target
     for i, frame in enumerate(
         render_frame_sequence(
-            analysis,
+            sliced,
             mode,
             theme=kwargs.get("theme", params.theme),
             width=width,
@@ -205,15 +238,30 @@ def render_still(
             lyrics=lyrics,
             seed=seed,
             particle_count=particle_count,
-            max_frames=target + 1,
+            max_frames=local_target + 1,
             params=params,
         )
     ):
         last = frame
-        if i >= target:
+        if i >= local_target:
             break
     assert last is not None
     return last
+
+
+def _slice_analysis(analysis: AudioAnalysis, start: int, end: int) -> AudioAnalysis:
+    frames = analysis.frames[start:end]
+    # Reindex so renderers see a contiguous local timeline starting at 0,
+    # while preserving original timestamps for lyric sync.
+    return AudioAnalysis(
+        sample_rate=analysis.sample_rate,
+        duration=analysis.duration,
+        fps=analysis.fps,
+        samples=analysis.samples,
+        frames=frames,
+        onset_times=analysis.onset_times,
+        bpm=analysis.bpm,
+    )
 
 
 def _render_single(

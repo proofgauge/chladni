@@ -9,7 +9,15 @@ from scipy.ndimage import uniform_filter1d
 
 from chladni.audio import AudioAnalysis
 
-SCENE_MODES = ("chladni-plate", "waveform-terrain", "kinetic-type", "crt-vhs")
+SCENE_MODES = (
+    "chladni-plate",
+    "waveform-terrain",
+    "kinetic-type",
+    "crt-vhs",
+    "lissajous",
+    "radial-spectrum",
+    "synthwave-grid",
+)
 
 
 @dataclass(frozen=True)
@@ -141,13 +149,45 @@ def plan_scenes(analysis: AudioAnalysis) -> list[Scene]:
 
 def choose_mode(energy: float, drop: bool, phrase: int, prev_mode: str) -> str:
     if drop:
-        ranked = ("crt-vhs", "waveform-terrain", "chladni-plate", "kinetic-type")
+        ranked = (
+            "radial-spectrum",
+            "crt-vhs",
+            "synthwave-grid",
+            "waveform-terrain",
+            "chladni-plate",
+            "lissajous",
+            "kinetic-type",
+        )
     elif energy < 0.36:
-        ranked = ("kinetic-type", "chladni-plate", "waveform-terrain", "crt-vhs")
+        ranked = (
+            "kinetic-type",
+            "lissajous",
+            "chladni-plate",
+            "synthwave-grid",
+            "waveform-terrain",
+            "radial-spectrum",
+            "crt-vhs",
+        )
     elif energy < 0.62:
-        ranked = ("chladni-plate", "waveform-terrain", "kinetic-type", "crt-vhs")
+        ranked = (
+            "chladni-plate",
+            "lissajous",
+            "synthwave-grid",
+            "waveform-terrain",
+            "kinetic-type",
+            "radial-spectrum",
+            "crt-vhs",
+        )
     else:
-        ranked = ("waveform-terrain", "chladni-plate", "crt-vhs", "kinetic-type")
+        ranked = (
+            "synthwave-grid",
+            "radial-spectrum",
+            "waveform-terrain",
+            "chladni-plate",
+            "lissajous",
+            "crt-vhs",
+            "kinetic-type",
+        )
     # Rotate so a long track visits every mode.
     rotated = ranked[phrase % len(ranked) :] + ranked[: phrase % len(ranked)]
     for mode in rotated:
