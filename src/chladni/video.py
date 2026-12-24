@@ -40,29 +40,7 @@ def mux_video(
 ) -> Path:
     """Encode RGB frames and mux ``audio_path`` into an H.264/AAC MP4."""
 
-    if shutil.which("ffmpeg") is None:
-        raise RuntimeError("ffmpeg is required to write MP4 output")
-
-    out = Path(out_path)
-    out.parent.mkdir(parents=True, exist_ok=True)
-    audio = Path(audio_path)
-    width, height = even_size(width, height)
-
-    cmd = [
-        "ffmpeg",
-        "-y",
-        "-f",
-        "rawvideo",
-        "-pix_fmt",
-        "rgb24",
-        "-s",
-        f"{width}x{height}",
-        "-r",
-        str(fps),
-        "-i",
-        "pipe:0",
-        "-i",
-        str(audio),
+    cmd_tail = [
         "-c:v",
         "libx264",
         "-pix_fmt",
@@ -78,8 +56,148 @@ def mux_video(
         "-shortest",
         "-movflags",
         "+faststart",
-        str(out),
     ]
+    return _mux_raw(
+        frames,
+        audio_path,
+        out_path,
+        fps=fps,
+        width=width,
+        height=height,
+        pix_fmt="rgb24",
+        channels=3,
+        cmd_tail=cmd_tail,
+    )
+
+
+def mux_webm_alpha(
+    frames: Iterable[np.ndarray],
+    audio_path: str | Path | None,
+    out_path: str | Path,
+    *,
+    fps: float,
+    width: int,
+    height: int,
+) -> Path:
+    """Encode RGBA frames as VP9 WebM with alpha (``yuva420p``)."""
+
+    cmd_tail = [
+        "-c:v",
+        "libvpx-vp9",
+        "-pix_fmt",
+        "yuva420p",
+        "-auto-alt-ref",
+        "0",
+        "-b:v",
+        "0",
+        "-crf",
+        "28",
+        "-row-mt",
+        "1",
+    ]
+    if audio_path is not None:
+        cmd_tail.extend(["-c:a", "libopus", "-b:a", "160k", "-shortest"])
+    return _mux_raw(
+        frames,
+        audio_path,
+        out_path,
+        fps=fps,
+        width=width,
+        height=height,
+        pix_fmt="rgba",
+        channels=4,
+        cmd_tail=cmd_tail,
+    )
+
+
+def write_png_sequence(
+    frames: Iterable[np.ndarray],
+    out_dir: str | Path,
+    *,
+    width: int,
+    height: int,
+) -> Path:
+    """Write an RGBA (or RGB) PNG sequence for NLE / OBS overlays."""
+
+    from PIL import Image
+
+    dest = Path(out_dir)
+    dest.mkdir(parents=True, exist_ok=True)
+    count = 0
+    for i, frame in enumerate(frames):
+        arr = np.asarray(frame)
+        if arr.shape[0] != height or arr.shape[1] != width:
+            raise ValueError(f"frame size {arr.shape[1]}x{arr.shape[0]} != {width}x{height}")
+        mode = "RGBA" if arr.ndim == 3 and arr.shape[2] == 4 else "RGB"
+        if arr.dtype != np.uint8:
+            arr = np.clip(arr, 0, 255).astype(np.uint8)
+        Image.fromarray(arr, mode=mode).save(dest / f"frame_{i:05d}.png")
+        count += 1
+    if count == 0:
+        raise RuntimeError("no frames were written")
+    return dest
+
+
+def export_render(
+    frames: Iterable[np.ndarray],
+    audio_path: str | Path,
+    out_path: str | Path,
+    *,
+    fps: float,
+    width: int,
+    height: int,
+    transparent: bool = False,
+) -> Path:
+    out = Path(out_path)
+    if not transparent:
+        return mux_video(frames, audio_path, out, fps=fps, width=width, height=height)
+    suffix = out.suffix.lower()
+    if suffix == ".webm":
+        return mux_webm_alpha(frames, audio_path, out, fps=fps, width=width, height=height)
+    if suffix in {"", ".png"}:
+        target = out if suffix != ".png" else out.parent / out.stem
+        return write_png_sequence(frames, target, width=width, height=height)
+    raise ValueError("--transparent requires a .webm output or a PNG sequence directory")
+
+
+def _mux_raw(
+    frames: Iterable[np.ndarray],
+    audio_path: str | Path | None,
+    out_path: str | Path,
+    *,
+    fps: float,
+    width: int,
+    height: int,
+    pix_fmt: str,
+    channels: int,
+    cmd_tail: list[str],
+) -> Path:
+    if shutil.which("ffmpeg") is None:
+        raise RuntimeError("ffmpeg is required to write video output")
+
+    out = Path(out_path)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    width, height = even_size(width, height)
+
+    cmd = [
+        "ffmpeg",
+        "-y",
+        "-f",
+        "rawvideo",
+        "-pix_fmt",
+        pix_fmt,
+        "-s",
+        f"{width}x{height}",
+        "-r",
+        str(fps),
+        "-i",
+        "pipe:0",
+    ]
+    if audio_path is not None:
+        cmd.extend(["-i", str(audio_path)])
+    cmd.extend(cmd_tail)
+    cmd.append(str(out))
+
     proc = subprocess.Popen(
         cmd,
         stdin=subprocess.PIPE,
@@ -90,8 +208,8 @@ def mux_video(
     count = 0
     try:
         for frame in frames:
-            rgb = _ensure_rgb(frame, width, height)
-            proc.stdin.write(rgb.tobytes())
+            packed = _ensure_frame(frame, width, height, channels)
+            proc.stdin.write(packed.tobytes())
             count += 1
     except BrokenPipeError as exc:
         stderr = proc.stderr.read() if proc.stderr is not None else b""
@@ -134,9 +252,13 @@ def probe_media(path: str | Path) -> dict:
 
 
 def _ensure_rgb(frame: np.ndarray, width: int, height: int) -> np.ndarray:
+    return _ensure_frame(frame, width, height, 3)
+
+
+def _ensure_frame(frame: np.ndarray, width: int, height: int, channels: int) -> np.ndarray:
     arr = np.asarray(frame)
-    if arr.ndim != 3 or arr.shape[2] != 3:
-        raise ValueError(f"expected HxWx3 RGB frame, got {arr.shape}")
+    if arr.ndim != 3 or arr.shape[2] != channels:
+        raise ValueError(f"expected HxWx{channels} frame, got {arr.shape}")
     if arr.shape[0] != height or arr.shape[1] != width:
         raise ValueError(f"frame size {arr.shape[1]}x{arr.shape[0]} != {width}x{height}")
     if arr.dtype != np.uint8:

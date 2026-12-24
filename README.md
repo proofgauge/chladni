@@ -1,10 +1,12 @@
 # chladni
 
-CPU-only, physics-driven, audio-reactive music video generator.
+CPU-only, physics-driven, audio-reactive music video generator. **v2 Pinnacle Edition**
+adds an auto-director, lyric overlays on every mode, cover-art / logo compositing,
+transparent export, and full parameter control.
 
 `chladni` decodes WAV / MP3 / FLAC / OGG with FFmpeg, extracts frame-accurate
-RMS, FFT bands, spectral centroid, and onset/beat impulses, then renders one of
-four visual modes into an H.264 MP4 with the original audio muxed in.
+RMS, FFT bands, spectral centroid, and onset/beat impulses, then renders visual
+modes into H.264 MP4 (or an alpha overlay) with the original audio muxed in.
 
 ## Install
 
@@ -22,6 +24,44 @@ chladni render --audio demo.wav --mode chladni-plate --out out.mp4 --theme gold
 chladni preview --audio demo.wav --out sheet.png --theme cyber
 ```
 
+## v2 workflow examples
+
+Auto-director scene switching with crossfades at phrase boundaries and drops:
+
+```bash
+chladni render --audio demo.wav --mode auto --out auto.mp4 --theme gold --title "CHLADNI"
+```
+
+Timed lyrics on any visual mode (`.lrc` or `.srt`):
+
+```bash
+chladni render --audio track.wav --mode waveform-terrain --lyrics track.lrc \
+  --out lyrics.mp4 --title "Night Plate" --artist "Ensemble"
+```
+
+Custom palette, gains, shake, and bloom:
+
+```bash
+chladni render --audio demo.wav --mode auto --out neon.mp4 \
+  --palette "#12081c,#ff4fd8,#3cf0ff" \
+  --bass-gain 1.25 --mid-gain 1.0 --high-gain 1.1 \
+  --beat-sensitivity 1.2 --particles 1.3 --shake 0.45 --bloom 1.2
+```
+
+Cover art, logo watermark, and a reusable JSON/YAML config:
+
+```bash
+chladni render --audio demo.wav --mode auto --config show.yaml \
+  --bg-image cover.png --bg-opacity 0.4 --logo mark.png --out show.mp4
+```
+
+Transparent overlay for Premiere / DaVinci / OBS:
+
+```bash
+chladni render --audio demo.wav --mode chladni-plate --transparent --out overlay.webm
+chladni render --audio demo.wav --mode kinetic-type --transparent --out overlay_frames
+```
+
 ## Commands
 
 ### `chladni demo-audio`
@@ -32,22 +72,48 @@ Writes a procedural electronic demo track (kick, snare, hats, bass, lead, pad).
 
 ```bash
 chladni render --audio <file> --mode <mode> --out <video.mp4> \
-  [--theme gold|cyber|obsidian|phosphor] [--crt 0..1] \
-  [--aspect 16:9|9:16|1:1] [--fps 30|60] \
-  [--title "..."] [--artist "..."] [--lyrics track.lrc]
+  [--theme gold|cyber|obsidian|phosphor] [--palette "#bg,#primary,#accent"] \
+  [--crt 0..1] [--aspect 16:9|9:16|1:1] [--fps 30|60] \
+  [--title "..."] [--artist "..."] [--lyrics track.lrc] \
+  [--bass-gain 1.0] [--mid-gain 1.0] [--high-gain 1.0] \
+  [--beat-sensitivity 1.0] [--particles 1.0] [--shake 0.0] [--bloom 1.0] \
+  [--bg-image cover.png] [--bg-opacity 0.45] [--logo mark.png] \
+  [--config show.json] [--transparent]
 ```
 
 Modes:
 
 | Mode | Description |
 | --- | --- |
+| `auto` | Auto-director: switch and crossfade modes at phrases / drops |
 | `chladni-plate` | 2D Chladni standing-wave plate; sand settles on nodal lines |
 | `waveform-terrain` | Perspective FFT terrain scrolling toward the camera |
 | `kinetic-type` | Beat-synced title / lyric cards with particle dust |
 | `crt-vhs` | Phosphor CRT scope with scanlines, chroma split, and tracking |
 
-`--crt` applies the analog post-effect on top of any mode. Output is H.264 /
-AAC MP4 (`yuv420p`, `+faststart`).
+`--lyrics` draws beat-reactive synced lines on every mode. `--crt` applies the
+analog post-effect on top of any mode. Default output is H.264 / AAC MP4
+(`yuv420p`, `+faststart`). `--transparent` writes VP9 `yuva420p` WebM or a PNG
+sequence directory.
+
+### Parameter reference
+
+| Flag | Default | Meaning |
+| --- | --- | --- |
+| `--theme` | `gold` | Built-in palette |
+| `--palette` | | Custom `#bg,#primary,#accent` |
+| `--bass-gain` / `--mid-gain` / `--high-gain` | `1.0` | Band energy multipliers |
+| `--beat-sensitivity` | `1.0` | Onset / beat impulse scale |
+| `--particles` | `1.0` | Sand / dust density multiplier |
+| `--shake` | `0.0` | Camera beat shake |
+| `--bloom` | `1.0` | Post bloom multiplier |
+| `--bg-image` | | Cover art composited under the visual |
+| `--bg-opacity` | `0.45` | Background blend weight |
+| `--logo` | | Beat-reactive corner watermark |
+| `--config` | | JSON or flat YAML of the same keys |
+| `--transparent` | off | Alpha WebM or PNG overlay export |
+
+Config keys accept either `bass-gain` or `bass_gain`. CLI flags override the file.
 
 ### `chladni preview`
 

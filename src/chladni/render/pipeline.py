@@ -7,15 +7,29 @@ from collections.abc import Iterator
 import numpy as np
 
 from chladni.audio import AudioAnalysis, FrameFeatures
+from chladni.composite import (
+    apply_post_bloom,
+    apply_shake,
+    blend_frames,
+    composite_background,
+    frame_to_rgba,
+    load_image_rgb,
+    load_logo_rgba,
+    overlay_logo,
+    overlay_lyrics,
+)
 from chladni.crt import apply_crt
+from chladni.director import crossfade_alpha, plan_scenes, scene_at
 from chladni.lyrics import LyricCue
+from chladni.params import RenderParams, apply_feature_gains
 from chladni.render.chladni_plate import ChladniPlateRenderer
 from chladni.render.crt_vhs import CrtVhsRenderer
 from chladni.render.kinetic_type import KineticTypeRenderer
 from chladni.render.waveform_terrain import WaveformTerrainRenderer
-from chladni.themes import Theme, get_theme
+from chladni.themes import Theme, resolve_theme
 
 MODES = ("chladni-plate", "waveform-terrain", "kinetic-type", "crt-vhs")
+RENDER_MODES = MODES + ("auto",)
 
 
 def make_renderer(
@@ -30,17 +44,27 @@ def make_renderer(
     crt: float = 0.0,
     seed: int = 11,
     particle_count: int | None = None,
+    particle_scale: float = 1.0,
 ):
     key = mode.strip().lower()
     if key == "chladni-plate":
-        return ChladniPlateRenderer(
-            width, height, theme, particle_count=particle_count, seed=seed
-        )
+        count = particle_count
+        if count is None:
+            area = width * height
+            count = int(np.clip(area * 0.028 * max(particle_scale, 0.0), 400, 28000))
+        return ChladniPlateRenderer(width, height, theme, particle_count=count, seed=seed)
     if key == "waveform-terrain":
         return WaveformTerrainRenderer(width, height, theme, seed=seed)
     if key == "kinetic-type":
         return KineticTypeRenderer(
-            width, height, theme, title=title, artist=artist, lyrics=lyrics, seed=seed
+            width,
+            height,
+            theme,
+            title=title,
+            artist=artist,
+            lyrics=lyrics,
+            seed=seed,
+            particle_scale=particle_scale,
         )
     if key == "crt-vhs":
         return CrtVhsRenderer(
@@ -52,7 +76,7 @@ def make_renderer(
             crt_amount=max(crt, 0.7),
             seed=seed,
         )
-    known = ", ".join(MODES)
+    known = ", ".join(RENDER_MODES)
     raise ValueError(f"unknown mode {mode!r}; expected one of: {known}")
 
 
@@ -70,37 +94,67 @@ def render_frame_sequence(
     seed: int = 11,
     particle_count: int | None = None,
     max_frames: int | None = None,
+    params: RenderParams | None = None,
 ) -> Iterator[np.ndarray]:
-    theme_obj = theme if isinstance(theme, Theme) else get_theme(theme)
-    renderer = make_renderer(
-        mode,
-        width,
-        height,
-        theme_obj,
+    params = params or RenderParams(
+        theme=theme if isinstance(theme, str) else theme.name,
+        crt=crt,
         title=title,
         artist=artist,
-        lyrics=lyrics,
-        crt=crt,
-        seed=seed,
-        particle_count=particle_count,
     )
+    theme_obj = theme if isinstance(theme, Theme) else resolve_theme(params.theme, params.palette)
     n = analysis.n_frames if max_frames is None else min(max_frames, analysis.n_frames)
-    if mode == "waveform-terrain":
-        renderer.warmup(analysis.frames, 0)
-    apply_post = crt > 0.0 and mode != "crt-vhs"
-    for i in range(n):
-        features = analysis.frame_at(i)
-        frame = renderer.render(features)
-        if apply_post:
-            frame = apply_crt(
-                frame,
-                crt,
-                beat=features.beat,
-                time=features.time,
-                theme=theme_obj,
-                seed=seed,
+    key = mode.strip().lower()
+    if key not in RENDER_MODES:
+        known = ", ".join(RENDER_MODES)
+        raise ValueError(f"unknown mode {mode!r}; expected one of: {known}")
+
+    background = None
+    if params.bg_image:
+        background = load_image_rgb(params.bg_image, (width, height))
+    logo = load_logo_rgba(params.logo) if params.logo else None
+
+    if key == "auto":
+        source = _render_auto(
+            analysis,
+            n,
+            theme_obj,
+            width,
+            height,
+            lyrics,
+            seed,
+            particle_count,
+            params,
+        )
+    else:
+        source = (
+            (frame, key)
+            for frame in _render_single(
+                analysis,
+                key,
+                n,
+                theme_obj,
+                width,
+                height,
+                lyrics,
+                seed,
+                particle_count,
+                params,
             )
-        yield frame
+        )
+
+    for i, (frame, scene_mode) in enumerate(source):
+        features = apply_feature_gains(analysis.frame_at(i), params)
+        yield _postprocess(
+            frame,
+            features,
+            theme_obj,
+            params,
+            background=background,
+            logo=logo,
+            lyrics=lyrics,
+            mode=scene_mode,
+        )
 
 
 def render_still(
@@ -111,42 +165,212 @@ def render_still(
 ) -> np.ndarray:
     """Render a single frame, warming temporal state up to ``frame_index``."""
 
-    theme = kwargs.get("theme", "gold")
-    theme_obj = theme if isinstance(theme, Theme) else get_theme(str(theme))
+    params = kwargs.get("params")
+    if params is None:
+        theme = kwargs.get("theme", "gold")
+        params = RenderParams(
+            theme=theme if isinstance(theme, str) else getattr(theme, "name", "gold"),
+            palette=str(kwargs.get("palette", "")),
+            crt=float(kwargs.get("crt", 0.0)),
+            title=str(kwargs.get("title", "CHLADNI")),
+            artist=str(kwargs.get("artist", "")),
+            particles=float(kwargs.get("particles", 1.0)),
+            shake=float(kwargs.get("shake", 0.0)),
+            bloom=float(kwargs.get("bloom", 1.0)),
+            bg_image=str(kwargs.get("bg_image", "")),
+            bg_opacity=float(kwargs.get("bg_opacity", 0.45)),
+            logo=str(kwargs.get("logo", "")),
+            bass_gain=float(kwargs.get("bass_gain", 1.0)),
+            mid_gain=float(kwargs.get("mid_gain", 1.0)),
+            high_gain=float(kwargs.get("high_gain", 1.0)),
+            beat_sensitivity=float(kwargs.get("beat_sensitivity", 1.0)),
+        )
     width = int(kwargs.get("width", 1280))
     height = int(kwargs.get("height", 720))
+    lyrics = kwargs.get("lyrics")
+    seed = int(kwargs.get("seed", 11))
+    particle_count = kwargs.get("particle_count")
+    target = min(frame_index, analysis.n_frames - 1)
+    last = None
+    for i, frame in enumerate(
+        render_frame_sequence(
+            analysis,
+            mode,
+            theme=kwargs.get("theme", params.theme),
+            width=width,
+            height=height,
+            crt=params.crt,
+            title=params.title,
+            artist=params.artist,
+            lyrics=lyrics,
+            seed=seed,
+            particle_count=particle_count,
+            max_frames=target + 1,
+            params=params,
+        )
+    ):
+        last = frame
+        if i >= target:
+            break
+    assert last is not None
+    return last
+
+
+def _render_single(
+    analysis: AudioAnalysis,
+    mode: str,
+    n: int,
+    theme: Theme,
+    width: int,
+    height: int,
+    lyrics: list[LyricCue] | None,
+    seed: int,
+    particle_count: int | None,
+    params: RenderParams,
+) -> Iterator[np.ndarray]:
     renderer = make_renderer(
         mode,
         width,
         height,
-        theme_obj,
-        title=str(kwargs.get("title", "CHLADNI")),
-        artist=str(kwargs.get("artist", "")),
-        lyrics=kwargs.get("lyrics"),
-        crt=float(kwargs.get("crt", 0.0)),
-        seed=int(kwargs.get("seed", 11)),
-        particle_count=kwargs.get("particle_count"),
+        theme,
+        title=params.title,
+        artist=params.artist,
+        lyrics=lyrics,
+        crt=params.crt,
+        seed=seed,
+        particle_count=particle_count,
+        particle_scale=params.particles,
     )
-    start = max(0, frame_index - 36)
     if mode == "waveform-terrain":
-        renderer.warmup(analysis.frames, start)
-    elif mode == "chladni-plate":
-        for i in range(start, frame_index):
-            renderer.render(analysis.frame_at(i))
-    frame = None
-    crt = float(kwargs.get("crt", 0.0))
-    seed = int(kwargs.get("seed", 11))
-    for i in range(start if mode != "chladni-plate" else frame_index, frame_index + 1):
-        features: FrameFeatures = analysis.frame_at(i)
+        renderer.warmup(
+            [apply_feature_gains(f, params) for f in analysis.frames],
+            0,
+        )
+    apply_post = params.crt > 0.0 and mode != "crt-vhs"
+    for i in range(n):
+        features = apply_feature_gains(analysis.frame_at(i), params)
         frame = renderer.render(features)
-        if crt > 0.0 and mode != "crt-vhs":
+        if apply_post:
             frame = apply_crt(
                 frame,
-                crt,
+                params.crt,
                 beat=features.beat,
                 time=features.time,
-                theme=theme_obj,
+                theme=theme,
                 seed=seed,
             )
-    assert frame is not None
+        yield frame
+
+
+def _render_auto(
+    analysis: AudioAnalysis,
+    n: int,
+    theme: Theme,
+    width: int,
+    height: int,
+    lyrics: list[LyricCue] | None,
+    seed: int,
+    particle_count: int | None,
+    params: RenderParams,
+) -> Iterator[tuple[np.ndarray, str]]:
+    scenes = plan_scenes(analysis)
+    fade = max(4, int(round(analysis.fps * 0.28)))
+    renderers: dict[str, object] = {}
+    warmed: set[str] = set()
+
+    def get_renderer(mode: str):
+        if mode not in renderers:
+            renderers[mode] = make_renderer(
+                mode,
+                width,
+                height,
+                theme,
+                title=params.title,
+                artist=params.artist,
+                lyrics=lyrics,
+                crt=params.crt,
+                seed=seed,
+                particle_count=particle_count,
+                particle_scale=params.particles,
+            )
+        return renderers[mode]
+
+    def warmup(mode: str, until: int) -> None:
+        if mode in warmed:
+            return
+        renderer = get_renderer(mode)
+        start = max(0, until - 28)
+        gained = [apply_feature_gains(analysis.frame_at(i), params) for i in range(start, until)]
+        if mode == "waveform-terrain":
+            renderer.warmup(gained or [apply_feature_gains(analysis.frame_at(0), params)], 0)
+            for feat in gained:
+                renderer.render(feat)
+        else:
+            for feat in gained:
+                renderer.render(feat)
+        warmed.add(mode)
+
+    for i in range(n):
+        scene = scene_at(scenes, i)
+        warmup(scene.mode, i)
+        features = apply_feature_gains(analysis.frame_at(i), params)
+        frame = _render_mode_frame(
+            get_renderer(scene.mode), scene.mode, features, theme, params, seed
+        )
+        alpha = crossfade_alpha(scenes, i, fade)
+        if alpha > 0.0:
+            nxt = scene_at(scenes, min(scene.end, analysis.n_frames - 1))
+            if nxt.mode != scene.mode:
+                warmup(nxt.mode, i)
+                nxt_frame = _render_mode_frame(
+                    get_renderer(nxt.mode), nxt.mode, features, theme, params, seed
+                )
+                frame = blend_frames(frame, nxt_frame, alpha)
+        active = scene.mode
+        if alpha > 0.5:
+            active = scene_at(scenes, min(scene.end, analysis.n_frames - 1)).mode
+        yield frame, active
+
+
+def _render_mode_frame(
+    renderer, mode: str, features: FrameFeatures, theme: Theme, params, seed: int
+):
+    frame = renderer.render(features)
+    if params.crt > 0.0 and mode != "crt-vhs":
+        frame = apply_crt(
+            frame,
+            params.crt,
+            beat=features.beat,
+            time=features.time,
+            theme=theme,
+            seed=seed,
+        )
     return frame
+
+
+def _postprocess(
+    frame: np.ndarray,
+    features: FrameFeatures,
+    theme: Theme,
+    params: RenderParams,
+    *,
+    background: np.ndarray | None,
+    logo,
+    lyrics: list[LyricCue] | None,
+    mode: str,
+) -> np.ndarray:
+    out = frame
+    if abs(params.bloom - 1.0) > 1e-3:
+        out = apply_post_bloom(out, params.bloom, features.beat)
+    if params.shake > 0.0:
+        out = apply_shake(out, features, params.shake)
+    if background is not None:
+        out = composite_background(out, background, params.bg_opacity)
+    # kinetic-type already draws synced lyrics; every other mode gets the overlay.
+    if lyrics and mode != "kinetic-type":
+        out = overlay_lyrics(out, lyrics, features, theme)
+    if logo is not None:
+        out = overlay_logo(out, logo, features)
+    if params.transparent:
+        return frame_to_rgba(out, theme)
+    return out

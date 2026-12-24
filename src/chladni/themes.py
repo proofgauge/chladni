@@ -86,5 +86,69 @@ def get_theme(name: str) -> Theme:
     return THEMES[key]
 
 
+def resolve_theme(theme: str = "gold", palette: str = "") -> Theme:
+    base = get_theme(theme or "gold")
+    if palette and palette.strip():
+        return theme_from_palette(palette, base=base)
+    return base
+
+
+def theme_from_palette(palette: str, base: Theme | None = None) -> Theme:
+    """Build a theme from ``#bg,#primary,#accent`` (hashes optional)."""
+
+    parts = [p.strip() for p in palette.split(",") if p.strip()]
+    if len(parts) != 3:
+        raise ValueError('--palette must be "#bg,#primary,#accent"')
+    bg = parse_hex_color(parts[0])
+    primary = parse_hex_color(parts[1])
+    accent = parse_hex_color(parts[2])
+    secondary = _mix(primary, (255, 255, 255), 0.35)
+    glow = _mix(primary, (255, 255, 255), 0.2)
+    sand = _mix(primary, secondary, 0.4)
+    text = _mix(primary, (255, 255, 255), 0.55)
+    muted = _mix(primary, bg, 0.55)
+    plate = _mix(bg, primary, 0.12)
+    fog = _mix(bg, primary, 0.08)
+    return Theme(
+        name="custom",
+        bg=bg,
+        plate=plate,
+        primary=primary,
+        secondary=secondary,
+        accent=accent,
+        glow=glow,
+        sand=sand,
+        text=text,
+        muted=muted,
+        fog=fog,
+    )
+
+
+def parse_hex_color(value: str) -> tuple[int, int, int]:
+    raw = value.strip().lstrip("#")
+    if len(raw) == 3:
+        raw = "".join(ch * 2 for ch in raw)
+    if len(raw) != 6:
+        raise ValueError(f"invalid hex color {value!r}")
+    try:
+        r = int(raw[0:2], 16)
+        g = int(raw[2:4], 16)
+        b = int(raw[4:6], 16)
+    except ValueError as exc:
+        raise ValueError(f"invalid hex color {value!r}") from exc
+    return (r, g, b)
+
+
 def rgb_f(color: tuple[int, int, int]) -> tuple[float, float, float]:
     return (color[0] / 255.0, color[1] / 255.0, color[2] / 255.0)
+
+
+def _mix(
+    a: tuple[int, int, int], b: tuple[int, int, int], t: float
+) -> tuple[int, int, int]:
+    t = max(0.0, min(1.0, t))
+    return (
+        int(round(a[0] + (b[0] - a[0]) * t)),
+        int(round(a[1] + (b[1] - a[1]) * t)),
+        int(round(a[2] + (b[2] - a[2]) * t)),
+    )

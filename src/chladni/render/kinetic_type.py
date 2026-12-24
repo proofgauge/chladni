@@ -29,6 +29,7 @@ class KineticTypeRenderer:
         artist: str = "",
         lyrics: list[LyricCue] | None = None,
         seed: int = 19,
+        particle_scale: float = 1.0,
     ) -> None:
         self.width = width
         self.height = height
@@ -37,7 +38,7 @@ class KineticTypeRenderer:
         self.artist = artist
         self.lyrics = lyrics or []
         self.rng = np.random.default_rng(seed)
-        n = int(np.clip(width * height * 0.00035, 80, 420))
+        n = int(np.clip(width * height * 0.00035 * max(particle_scale, 0.0), 20, 840))
         self.dust_x = self.rng.uniform(0, width, n).astype(np.float32)
         self.dust_y = self.rng.uniform(0, height, n).astype(np.float32)
         self.dust_z = self.rng.uniform(0.3, 1.0, n).astype(np.float32)
@@ -180,5 +181,7 @@ class KineticTypeRenderer:
             bh = max_h * float(val) * (0.7 + 0.5 * features.beat)
             x0 = i * gap + 1
             x1 = (i + 1) * gap - 1
+            if x1 <= x0:
+                x1 = x0 + 1
             color = self.theme.primary if i % 2 == 0 else self.theme.secondary
             draw.rectangle([x0, base - bh, x1, base], fill=(*color, 230))
