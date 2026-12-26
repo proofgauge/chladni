@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import json
+import math
 import shutil
 import subprocess
 from collections.abc import Iterable
 from pathlib import Path
+from tempfile import TemporaryDirectory, TemporaryFile
 
 import numpy as np
 
@@ -122,19 +124,26 @@ def write_png_sequence(
     from PIL import Image
 
     dest = Path(out_dir)
-    dest.mkdir(parents=True, exist_ok=True)
-    count = 0
-    for i, frame in enumerate(frames):
-        arr = np.asarray(frame)
-        if arr.shape[0] != height or arr.shape[1] != width:
-            raise ValueError(f"frame size {arr.shape[1]}x{arr.shape[0]} != {width}x{height}")
-        mode = "RGBA" if arr.ndim == 3 and arr.shape[2] == 4 else "RGB"
-        if arr.dtype != np.uint8:
-            arr = np.clip(arr, 0, 255).astype(np.uint8)
-        Image.fromarray(arr, mode=mode).save(dest / f"frame_{i:05d}.png")
-        count += 1
-    if count == 0:
-        raise RuntimeError("no frames were written")
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    if dest.is_symlink() or (dest.exists() and (not dest.is_dir() or any(dest.iterdir()))):
+        raise ValueError("PNG output requires a new or empty directory")
+    # A partial sequence or stale tail from an older render changes the clip length.
+    with TemporaryDirectory(dir=dest.parent, prefix=".chladni-") as staging:
+        sequence = Path(staging) / "sequence"
+        sequence.mkdir()
+        count = 0
+        for i, frame in enumerate(frames):
+            arr = np.asarray(frame)
+            if arr.ndim != 3 or arr.shape[-1] not in (3, 4):
+                raise ValueError(f"expected an RGB or RGBA frame, got {arr.shape}")
+            packed = _ensure_frame(arr, width, height, arr.shape[-1])
+            Image.fromarray(packed).save(sequence / f"frame_{i:05d}.png")
+            count += 1
+        if not count:
+            raise RuntimeError("no frames were written")
+        if dest.exists():
+            dest.rmdir()  # Windows cannot replace an existing empty directory.
+        sequence.rename(dest)
     return dest
 
 
@@ -176,12 +185,26 @@ def _mux_raw(
         raise RuntimeError("ffmpeg is required to write video output")
 
     out = Path(out_path)
+    if not math.isfinite(fps) or fps <= 0:
+        raise ValueError("fps must be finite and positive")
+    if min(width, height) < 2 or (width, height) != even_size(width, height):
+        raise ValueError("video width and height must be positive even integers")
+    if out.is_symlink() or (out.exists() and not out.is_file()):
+        raise ValueError("video output must be a regular file")
+    if audio_path is not None:
+        source = Path(audio_path)
+        if not source.is_file():
+            raise FileNotFoundError(f"missing audio file: {source}")
+        if out.exists() and source.samefile(out):
+            raise ValueError("video output conflicts with the audio source")
     out.parent.mkdir(parents=True, exist_ok=True)
-    width, height = even_size(width, height)
 
     cmd = [
         "ffmpeg",
-        "-y",
+        "-nostats",
+        "-v",
+        "error",
+        "-xerror",
         "-f",
         "rawvideo",
         "-pix_fmt",
@@ -194,40 +217,35 @@ def _mux_raw(
         "pipe:0",
     ]
     if audio_path is not None:
-        cmd.extend(["-i", str(audio_path)])
+        cmd.extend(["-i", str(Path(audio_path).absolute()), "-map", "0:v:0", "-map", "1:a:0"])
     cmd.extend(cmd_tail)
-    cmd.append(str(out))
 
-    proc = subprocess.Popen(
-        cmd,
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-    )
-    assert proc.stdin is not None
-    count = 0
-    try:
-        for frame in frames:
-            packed = _ensure_frame(frame, width, height, channels)
-            proc.stdin.write(packed.tobytes())
-            count += 1
-    except BrokenPipeError as exc:
-        stderr = proc.stderr.read() if proc.stderr is not None else b""
-        proc.wait()
-        err = stderr.decode("utf-8", errors="replace")
-        raise RuntimeError(f"ffmpeg mux pipe broke: {err[-2000:]}") from exc
-    finally:
-        if proc.stdin is not None and not proc.stdin.closed:
-            proc.stdin.close()
-        proc.stdin = None
-    stdout, stderr = proc.communicate()
-    if proc.returncode != 0:
-        err = stderr.decode("utf-8", errors="replace")
-        raise RuntimeError(f"ffmpeg mux failed ({proc.returncode}): {err[-2000:]}")
-    if count == 0:
-        raise RuntimeError("no frames were written")
-    if not out.is_file() or out.stat().st_size < 32:
-        raise RuntimeError(f"output video was not created: {out}")
+    # Do not wait for the final frame to consume an undrained stderr pipe.
+    # A render can last hours and a frame generator can fail at any point.
+    with TemporaryDirectory(dir=out.parent, prefix=".chladni-") as stage, TemporaryFile() as log:
+        candidate = Path(stage) / out.name
+        cmd.append(str(candidate.absolute()))
+        count = 0
+        try:
+            with subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=log) as proc:
+                assert proc.stdin is not None
+                for frame in frames:
+                    packed = _ensure_frame(frame, width, height, channels)
+                    proc.stdin.write(packed.tobytes())
+                    count += 1
+        except BrokenPipeError as exc:
+            log.seek(0)
+            detail = log.read(2000).decode("utf-8", errors="replace")
+            raise RuntimeError(f"ffmpeg mux pipe broke: {detail}") from exc
+        if not count:
+            raise RuntimeError("no frames were written")
+        if proc.returncode:
+            log.seek(0)
+            detail = log.read(2000).decode("utf-8", errors="replace")
+            raise RuntimeError(f"ffmpeg mux failed ({proc.returncode}): {detail}")
+        if not candidate.is_file() or candidate.stat().st_size < 32:
+            raise RuntimeError(f"output video was not created: {out}")
+        candidate.replace(out)
     return out
 
 
@@ -262,7 +280,9 @@ def _ensure_frame(frame: np.ndarray, width: int, height: int, channels: int) -> 
     if arr.shape[0] != height or arr.shape[1] != width:
         raise ValueError(f"frame size {arr.shape[1]}x{arr.shape[0]} != {width}x{height}")
     if arr.dtype != np.uint8:
-        if arr.max() <= 1.0:
+        if not np.isfinite(arr).all():
+            raise ValueError("frame contains non-finite values")
+        if np.issubdtype(arr.dtype, np.floating) and arr.max() <= 1.0:
             arr = (np.clip(arr, 0.0, 1.0) * 255.0 + 0.5).astype(np.uint8)
         else:
             arr = np.clip(arr, 0, 255).astype(np.uint8)

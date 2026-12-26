@@ -120,6 +120,20 @@ analog post-effect on top of any mode. Default output is H.264 / AAC MP4
 (`yuv420p`, `+faststart`). `--transparent` writes VP9 `yuva420p` WebM or a PNG
 sequence directory.
 
+### Reliable frame export
+
+For encoded video, supply `--width` and `--height` together as positive
+even integers or omit both. FFmpeg takes the rendered frames as video and
+the first audio stream from the input. A failed encode leaves a previous
+clip in place. Allow free space for the replacement in the output directory.
+
+Use a new or empty directory for a transparent PNG sequence. A shorter
+rerun in a populated directory could leave extra frames from an older cut,
+so the exporter rejects that destination before rendering. The Python
+frame API accepts uint8 arrays and normalized floating-point RGB or RGBA.
+Check these paths with `python -m pytest tests/test_safe_mux.py` using
+FFmpeg and FFprobe on PATH. The tests use flat frames and silence.
+
 ### Parameter reference
 
 | Flag | Default | Meaning |
