@@ -101,7 +101,7 @@ def main(argv: list[str] | None = None) -> int:
             return _cmd_studio(args)
         parser.error(f"unknown command {args.command}")
         return 2
-    except (FileNotFoundError, ValueError, RuntimeError) as exc:
+    except (OSError, ValueError, RuntimeError) as exc:
         print(f"chladni: {exc}", file=sys.stderr)
         return 1
 
@@ -116,6 +116,10 @@ def _cmd_demo_audio(args: argparse.Namespace) -> int:
 def _cmd_render(args: argparse.Namespace) -> int:
     params = params_from_namespace(args, args.config)
     params.validate()
+    if bool(args.width) != bool(args.height) or min(args.width, args.height) < 0:
+        raise ValueError("specify positive --width and --height together")
+    if args.max_frames < 0:
+        raise ValueError("--max-frames must be nonnegative")
     if args.width and args.height:
         width, height = args.width, args.height
     else:
@@ -137,7 +141,7 @@ def _cmd_render(args: argparse.Namespace) -> int:
         max_frames=max_frames,
         params=params,
     )
-    total = analysis.n_frames if max_frames is None else max_frames
+    total = analysis.n_frames if max_frames is None else min(max_frames, analysis.n_frames)
     out = export_render(
         _progress(frames, total),
         args.audio,

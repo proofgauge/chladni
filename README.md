@@ -120,6 +120,20 @@ analog post-effect on top of any mode. Default output is H.264 / AAC MP4
 (`yuv420p`, `+faststart`). `--transparent` writes VP9 `yuva420p` WebM or a PNG
 sequence directory.
 
+### Reliable frame export
+
+For encoded video, supply `--width` and `--height` together as positive
+even integers or omit both. FFmpeg takes the rendered frames as video and
+the first audio stream from the input. A failed encode leaves a previous
+clip in place. Allow free space for the replacement in the output directory.
+
+Use a new or empty directory for a transparent PNG sequence. A shorter
+rerun in a populated directory could leave extra frames from an older cut,
+so the exporter rejects that destination before rendering. The Python
+frame API accepts uint8 arrays and normalized floating-point RGB or RGBA.
+Check these paths with `python -m pytest tests/test_safe_mux.py` using
+FFmpeg and FFprobe on PATH. The tests use flat frames and silence.
+
 ### Parameter reference
 
 | Flag | Default | Meaning |
@@ -147,6 +161,25 @@ Renders a 2×2 proof sheet of the classic four modes at the peak beat.
 
 `--lyrics` accepts LRC (`[mm:ss.xx] line`) or SRT. Without lyrics, kinetic-type
 shows `--title` and `--artist`.
+
+## Verify PCM analysis without media assets
+
+```bash
+python -m pytest -q tests/test_pcm_boundaries.py
+```
+
+A mono buffer of 45,570 samples at 44,100 Hz spans exactly 31 frames at 30 fps. Adding one sample creates a partial 32nd frame. Silent input gives zero RMS, band energy and spectral flux. For direct analysis, pass a finite one-dimensional PCM buffer. The file decoder downmixes input to mono with FFmpeg.
+
+```python
+import numpy as np
+from chladni.audio import analyze_samples
+
+analysis = analyze_samples(np.zeros(45570, dtype=np.float32), 44100, 30)
+assert len(analysis.frames) == 31
+assert all(frame.energy == frame.rms == 0 for frame in analysis.frames)
+```
+
+Spectral flux compares consecutive log-magnitude transforms. Only one previous transform is retained. The tests compare the result with a separate batch FFT of deterministic noise and isolated impulses. The decoded PCM buffer, compact descriptors and frame objects still scale with track duration. RMS and band values are track-relative display controls, unsuitable for calibrated loudness measurements.
 
 ## License
 

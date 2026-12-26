@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
@@ -114,9 +115,11 @@ def decode_audio(path: str | Path, sample_rate: int = DEFAULT_SAMPLE_RATE) -> np
     if proc.returncode != 0:
         err = proc.stderr.decode("utf-8", errors="replace").strip()
         raise RuntimeError(f"ffmpeg failed to decode {audio_path}: {err or 'unknown error'}")
-    samples = np.frombuffer(proc.stdout, dtype=np.float32).copy()
+    samples = np.frombuffer(proc.stdout, dtype="<f4").astype(np.float32, copy=True)
     if samples.size == 0:
         raise RuntimeError(f"decoded audio is empty: {audio_path}")
+    if not np.isfinite(samples).all():
+        raise ValueError("audio contains non-finite samples")
     peak = float(np.max(np.abs(samples)))
     if peak > 1.0:
         samples /= peak
@@ -130,14 +133,21 @@ def analyze_samples(
 ) -> AudioAnalysis:
     """Analyze a mono PCM buffer and emit one feature vector per video frame."""
 
-    samples = np.asarray(samples, dtype=np.float32).reshape(-1)
+    samples = np.asarray(samples, dtype=np.float32)
+    if samples.ndim != 1 or not np.isfinite(samples).all():
+        raise ValueError("expected a finite one-dimensional mono PCM array")
+    if not math.isfinite(sample_rate) or sample_rate <= 0:
+        raise ValueError("sample_rate must be finite and positive")
     if samples.size == 0:
         raise ValueError("cannot analyze empty audio")
-    if fps <= 0:
+    if not math.isfinite(fps) or fps <= 0:
         raise ValueError("fps must be positive")
 
     duration = samples.size / float(sample_rate)
-    n_frames = max(1, int(np.ceil(duration * fps)))
+    # Multiplying a rounded duration can invent a trailing frame at an exact
+    # boundary. Multiply the sample count first and allow a one-ulp rounding error.
+    count = samples.size * fps / sample_rate
+    n_frames = max(1, math.ceil(math.nextafter(count, 0.0)))
     hop = sample_rate / float(fps)
     window = np.hanning(FFT_SIZE).astype(np.float32)
     freqs = np.fft.rfftfreq(FFT_SIZE, d=1.0 / sample_rate)
@@ -153,7 +163,9 @@ def analyze_samples(
     centroid = np.zeros(n_frames, dtype=np.float64)
     spectra = np.zeros((n_frames, SPECTRUM_BINS), dtype=np.float64)
     waveforms = np.zeros((n_frames, WAVEFORM_SAMPLES), dtype=np.float32)
-    magnitudes = np.zeros((n_frames, freqs.size), dtype=np.float64)
+    # Only the immediately preceding FFT is needed for spectral flux.
+    flux = np.zeros(n_frames, dtype=np.float64)
+    previous = None
 
     half = FFT_SIZE // 2
     for i in range(n_frames):
@@ -166,12 +178,15 @@ def analyze_samples(
         if src_end > src_start:
             chunk[dst_start : dst_start + (src_end - src_start)] = samples[src_start:src_end]
 
-        rms[i] = float(np.sqrt(np.mean(chunk * chunk) + 1e-12))
-        spec = np.abs(np.fft.rfft(chunk * window))
-        magnitudes[i] = spec
+        rms[i] = float(np.sqrt(np.mean(np.square(chunk, dtype=np.float64))))
+        spec = np.abs(np.fft.rfft(chunk.astype(np.float64) * window))
+        log_mag = np.log1p(spec)
+        if previous is not None:
+            flux[i] = np.maximum(log_mag - previous, 0).sum()
+        previous = log_mag
         power = spec * spec
         for name, mask in band_masks.items():
-            bands[name][i] = float(np.sqrt(np.mean(power[mask]) + 1e-12)) if np.any(mask) else 0.0
+            bands[name][i] = float(np.sqrt(np.mean(power[mask]))) if np.any(mask) else 0.0
 
         mag_sum = float(np.sum(spec) + 1e-12)
         centroid[i] = float(np.sum(freqs * spec) / mag_sum)
@@ -195,7 +210,6 @@ def analyze_samples(
     spec_n = _normalize_track(spectra)
     centroid_n = np.clip(centroid / (sample_rate * 0.5), 0.0, 1.0)
 
-    flux = _spectral_flux(magnitudes)
     onset_env, onset_flags = detect_onsets(flux, fps=fps)
     beat_env = _beat_envelope(onset_env, onset_flags, fps=fps)
     onset_times = np.array(
@@ -292,15 +306,6 @@ def estimate_bpm(onset_times: np.ndarray) -> float:
     while bpm > 180.0:
         bpm *= 0.5
     return float(bpm)
-
-
-def _spectral_flux(magnitudes: np.ndarray) -> np.ndarray:
-    if magnitudes.shape[0] == 0:
-        return np.zeros(0, dtype=np.float64)
-    log_mag = np.log1p(magnitudes)
-    delta = np.diff(log_mag, axis=0, prepend=log_mag[:1])
-    flux = np.sum(np.maximum(delta, 0.0), axis=1)
-    return flux.astype(np.float64)
 
 
 def _beat_envelope(onset: np.ndarray, flags: np.ndarray, fps: float) -> np.ndarray:
