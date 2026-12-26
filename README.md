@@ -148,6 +148,25 @@ Renders a 2×2 proof sheet of the classic four modes at the peak beat.
 `--lyrics` accepts LRC (`[mm:ss.xx] line`) or SRT. Without lyrics, kinetic-type
 shows `--title` and `--artist`.
 
+## Verify PCM analysis without media assets
+
+```bash
+python -m pytest -q tests/test_pcm_boundaries.py
+```
+
+A mono buffer of 45,570 samples at 44,100 Hz spans exactly 31 frames at 30 fps. Adding one sample creates a partial 32nd frame. Silent input gives zero RMS, band energy and spectral flux. For direct analysis, pass a finite one-dimensional PCM buffer. The file decoder downmixes input to mono with FFmpeg.
+
+```python
+import numpy as np
+from chladni.audio import analyze_samples
+
+analysis = analyze_samples(np.zeros(45570, dtype=np.float32), 44100, 30)
+assert len(analysis.frames) == 31
+assert all(frame.energy == frame.rms == 0 for frame in analysis.frames)
+```
+
+Spectral flux compares consecutive log-magnitude transforms. Only one previous transform is retained. The tests compare the result with a separate batch FFT of deterministic noise and isolated impulses. The decoded PCM buffer, compact descriptors and frame objects still scale with track duration. RMS and band values are track-relative display controls, unsuitable for calibrated loudness measurements.
+
 ## License
 
 MIT. Copyright (c) 2026 chladni contributors.
